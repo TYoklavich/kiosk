@@ -1,0 +1,8 @@
+{
+    "name": "Westmin Weather",
+    "short_name": "Westmin Weather",
+    "display": "standalone",
+    "start_url": "./",
+    "background_color": "#1a1a2e",
+    "theme_color": "#1a1a2e"
+}
