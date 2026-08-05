@@ -1144,8 +1144,8 @@
         // ---- kiosk embed: external links open in a sandboxed frame with a hard lease.
         // After EMBED_LEASE_MS the frame is destroyed, the taunt shows for TAUNT_MS,
         // then a fresh copy of the original page loads and the lease restarts.
-        let EMBED_LEASE_MS = 105000;  // 1 min 45 s
-        const TAUNT_MS = 5000;
+        let EMBED_LEASE_MS = 60000;  // 1 min 45 s
+        const TAUNT_MS = 6000;
         let embedUrl = '', embedDeadline = 0, embedTimer = null, frameLoads = 0;
 
         function buildFrame() {
