@@ -896,7 +896,7 @@
             const obs = station.OBSERVATIONS;
             let latestTemp = null, latestRH = null;
 
-            document.getElementById('temp-link').href = `https://mesowest.utah.edu/cgi-bin/droman/meso_base_dyn.cgi?stn=${CONFIG.MESOWEST_STATION}`;
+            document.getElementById('temp-link').href = `https://viewer.synopticdata.com/table/${CONFIG.MESOWEST_STATION}/basic-weather/now`;
 
             // Show when page fetched data, not when MesoWest recorded it
             document.getElementById('update-time').textContent = `Last updated: ${new Date().toLocaleString()}`;
@@ -1165,20 +1165,17 @@
             wrap.appendChild(f);
         }
 
-        // MesoWest chart pages, reachable through our own buttons since droman's popup links
-        // stay blocked. The numeric var codes are sensor ids for the current Davis unit -
-        // re-harvest from the droman sidebar if the station hardware ever changes.
-        const MW = 'https://mesowest.utah.edu';
-        const CHART_QS = 'stn=E6393&unit=0&hours=25&past=0&day1=0&month1=&year1=&hour1=00&time=LOCAL';
+        // Station chart pages on the Synoptic viewer (MesoWest shut down Dec 31 2026), reached
+        // through our own buttons. Synoptic offers these plots per station; dew point, RH and
+        // wind direction have no plot page there, so those MesoWest buttons are gone.
+        const MW = 'https://viewer.synopticdata.com';
         const CHART_LINKS = [
             ['Station', null],
-            ['Temp', 'var=333681'],
-            ['Dew Pt', 'var=TTD&level='],
-            ['RH', 'var=333683'],
-            ['Wind', 'var=WND&level='],
-            ['Gust', 'var=333684'],
-            ['Direction', 'var=DRCT&level='],
-            ['Pressure', 'var=PRES&level=']
+            ['Temp', 'temperature'],
+            ['Wind', 'wind'],
+            ['Gust', 'wind_gust'],
+            ['Precip', 'precipitation'],
+            ['Pressure', 'pressure']
         ];
 
         function openEmbed(title, url) {
@@ -1227,9 +1224,7 @@
                 b.addEventListener('click', () => {
                     const f = document.getElementById('page-frame-wrap').querySelector('iframe');
                     if (!f) return;  // taunt is up; the strip works again after the reload
-                    // date params are "now"-relative; the timestamp defeats any caching so
-                    // every tap draws the chart fresh
-                    f.src = qs ? `${MW}/cgi-bin/droman/time_chart_dyn.cgi?${CHART_QS}&${qs}&nocache=${Date.now()}` : embedUrl;
+                    f.src = qs ? `${MW}/map/data/now/air-temperature/${CONFIG.MESOWEST_STATION}/plots/${qs}` : embedUrl;
                 });
                 strip.appendChild(b);
             });
@@ -1239,11 +1234,11 @@
                 if (frameLoads > 1) { frameLoads--; history.back(); }
                 else closeEmbed();
             });
-            // the temp number opens the MesoWest station page in the embed
+            // the temp number opens the station page (Synoptic viewer) in the embed
             const tempLink = document.getElementById('temp-link');
             tempLink.addEventListener('click', (e) => {
                 e.preventDefault();
-                openEmbed('MesoWest · ' + CONFIG.MESOWEST_STATION, tempLink.href);
+                openEmbed('Station · ' + CONFIG.MESOWEST_STATION, tempLink.href);
             });
         }
 
@@ -1487,7 +1482,8 @@
             { name: 'Classic', source: 'iem', opacity: 0.8, marker: '#c0392b',
               base: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
               labels: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}' },
-            { name: 'Dark', source: 'rainviewer', scheme: 6, opacity: 0.85, marker: '#74ebd5',
+            // RainViewer free API (since Jan 2026): only colour scheme 2 (Universal Blue), tiles to zoom 7
+            { name: 'Dark', source: 'rainviewer', scheme: 2, opacity: 0.85, marker: '#74ebd5',
               base: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
               labels: 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}' }
         ];
@@ -1560,7 +1556,7 @@
                 const d = await r.json();
                 ((d.radar && d.radar.past) || []).slice(-7).forEach(f => {
                     radarLayers.push(L.tileLayer(`${d.host}${f.path}/512/{z}/{x}/{y}/${s.scheme}/1_1.png`,
-                        { pane: 'radarPane', opacity: 0, maxZoom: 12, tileSize: 512, zoomOffset: -1, attribution: 'RainViewer' }).addTo(radarMap));
+                        { pane: 'radarPane', opacity: 0, maxZoom: 12, maxNativeZoom: 8, tileSize: 512, zoomOffset: -1, attribution: 'RainViewer' }).addTo(radarMap));
                     radarTimes.push(new Date(f.time * 1000));
                 });
             }
