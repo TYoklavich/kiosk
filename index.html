@@ -458,21 +458,19 @@
         <div class="radar-map" id="radar-map"></div>
         <div class="radar-legend" id="radar-legend"></div>
     </div>
-    <script src="keys.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2"></script>
     <script>
         Chart.register(ChartDataLabels);
 
-        // API keys live in keys.js (see keys.example.js)
-        const KEYS = window.WEATHER_KEYS || {};
+        // Synoptic and PurpleAir keys stay in the dashboard-data Cloudflare worker
+        // (Alta.Hydromet repo, scripts/dashboard_data_worker.js); this page never sees them
+        const DATA_PROXY = 'https://dashboard-data.tyleryok01.workers.dev';
         const CONFIG = {
             MESOWEST_STATION: 'E6393',
-            MESOWEST_TOKEN: KEYS.MESOWEST_TOKEN,
             STATION_LAT: 40.722,
             STATION_LON: -111.817,
             PURPLEAIR_SENSOR_ID: 3388,
-            PURPLEAIR_API_KEY: KEYS.PURPLEAIR_API_KEY,
             UPDATE_INTERVAL_WEATHER: 1 * 60 * 1000,
             UPDATE_INTERVAL_FORECAST: 5 * 60 * 1000,
             UPDATE_INTERVAL_AQI: 20 * 60 * 1000,
@@ -878,13 +876,12 @@
         async function fetchMesoWestData() {
             const params = new URLSearchParams({
                 stid: CONFIG.MESOWEST_STATION,
-                token: CONFIG.MESOWEST_TOKEN,
                 recent: 1440,
                 vars: 'air_temp,wind_speed,wind_gust,wind_direction,relative_humidity,altimeter',
                 units: 'english'
             });
             try {
-                const response = await fetch(`https://api.synopticdata.com/v2/stations/timeseries?${params}`);
+                const response = await fetch(`${DATA_PROXY}/synoptic?${params}`);
                 const data = await response.json();
                 if (data.STATION && data.STATION.length > 0) {
                     updateWeatherDisplay(data.STATION[0]);
@@ -1345,7 +1342,7 @@
 
         async function fetchAQI() {
             try {
-                const r = await fetch(`https://api.purpleair.com/v1/sensors/${CONFIG.PURPLEAIR_SENSOR_ID}?fields=pm2.5_10minute`, { headers: { 'X-API-Key': CONFIG.PURPLEAIR_API_KEY } });
+                const r = await fetch(`${DATA_PROXY}/purpleair`);
                 const d = await r.json();
                 if (d.sensor && d.sensor.stats) {
                     const pm25 = d.sensor.stats['pm2.5_10minute'];
