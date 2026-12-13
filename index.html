@@ -331,7 +331,7 @@
             <div class="temp-label" id="temp-label">Current</div>
         </div>
         <div class="card forecast-card">
-            <div class="card-title">Today's Forecast</div>
+            <div class="card-title" id="forecast-title">Today's Forecast</div>
             <div class="forecast-item high"><span class="label">High</span><span class="value"><span id="forecast-high">--</span>°</span></div>
             <div class="forecast-item low"><span class="label">Low</span><span class="value"><span id="forecast-low">--</span>°</span></div>
         </div>
@@ -877,30 +877,56 @@
             ring.setAttribute('stroke', rampColor(RING_STOPS, temp));
         }
 
+        // Every request gives up after 15 s, so one stalled call can't hold the page up
+        function tfetch(url, opts = {}) {
+            const c = new AbortController();
+            const t = setTimeout(() => c.abort(), 15000);
+            return fetch(url, { ...opts, signal: c.signal }).finally(() => clearTimeout(t));
+        }
+
+        // "Last updated" is the time of the station's newest reading; red once it is over an hour old
+        let lastObsTime = null;
+        function paintUpdateTime() {
+            if (!lastObsTime) return;
+            const el = document.getElementById('update-time');
+            el.textContent = `Last updated: ${lastObsTime.toLocaleString()}`;
+            el.style.color = Date.now() - lastObsTime.getTime() > 3600 * 1000 ? '#ff6b6b' : '';
+        }
+
         async function fetchMesoWestData() {
             const params = new URLSearchParams({
                 stid: CONFIG.MESOWEST_STATION,
                 recent: 1440,
-                vars: 'air_temp,wind_speed,wind_gust,wind_direction,relative_humidity,altimeter',
+                vars: 'air_temp,wind_speed,wind_gust,wind_direction,relative_humidity,altimeter,pressure,sea_level_pressure',
                 units: 'english'
             });
             try {
-                const response = await fetch(`${DATA_PROXY}/synoptic?${params}`);
+                const response = await tfetch(`${DATA_PROXY}/synoptic?${params}`);
+                if (!response.ok) throw new Error('HTTP ' + response.status);
                 const data = await response.json();
                 if (data.STATION && data.STATION.length > 0) {
-                    updateWeatherDisplay(data.STATION[0]);
+                    updateWeatherDisplay(data.STATION[0], data.UNITS || {});
                 }
             } catch (error) { console.error('MesoWest fetch error:', error); }
         }
 
-        function updateWeatherDisplay(station) {
+        function updateWeatherDisplay(station, units = {}) {
+            // Synoptic's "english" units send wind in knots; the page shows mph
+            const KT = 1.15078;
+            const speedMph = v => /knot/i.test(units.wind_speed || '') ? v * KT : v;
+            const gustMph = v => /knot/i.test(units.wind_gust || '') ? v * KT : v;
             const obs = station.OBSERVATIONS;
             let latestTemp = null, latestRH = null;
 
             document.getElementById('temp-link').href = `https://viewer.synopticdata.com/table/${CONFIG.MESOWEST_STATION}/basic-weather/now`;
 
-            // Show when page fetched data, not when MesoWest recorded it
-            document.getElementById('update-time').textContent = `Last updated: ${new Date().toLocaleString()}`;
+            // newest reading that has a temperature
+            if (obs.date_time && obs.air_temp_set_1) {
+                for (let i = obs.air_temp_set_1.length - 1; i >= 0; i--) {
+                    if (obs.air_temp_set_1[i] !== null) { lastObsTime = new Date(obs.date_time[i]); break; }
+                }
+            }
+            paintUpdateTime();
 
             if (obs.air_temp_set_1) {
                 const temps = obs.air_temp_set_1.filter(t => t !== null);
@@ -917,19 +943,19 @@
 
             if (obs.wind_speed_set_1) {
                 const w = obs.wind_speed_set_1.filter(x => x !== null);
-                if (w.length) document.getElementById('wind-speed').textContent = Math.round(w[w.length - 1]);
+                if (w.length) document.getElementById('wind-speed').textContent = Math.round(speedMph(w[w.length - 1]));
             }
             if (obs.wind_gust_set_1) {
                 const g = obs.wind_gust_set_1.filter(x => x !== null);
                 if (g.length) {
-                    document.getElementById('wind-gust').textContent = Math.round(g[g.length - 1]);
-                    document.getElementById('peak-gust').textContent = Math.round(Math.max(...g)) + ' mph';
+                    document.getElementById('wind-gust').textContent = Math.round(gustMph(g[g.length - 1]));
+                    document.getElementById('peak-gust').textContent = Math.round(gustMph(Math.max(...g))) + ' mph';
                 }
             }
             if (obs.wind_direction_set_1) {
                 const d = obs.wind_direction_set_1.filter(x => x !== null);
                 if (d.length) {
-                    document.getElementById('wind-arrow').style.transform = `rotate(${d[d.length-1]}deg)`;
+                    document.getElementById('wind-arrow').style.transform = `rotate(${(d[d.length - 1] + 180) % 360}deg)`;  // points downwind
                     document.getElementById('wind-dir').textContent = degreesToCardinal(d[d.length-1]);
                 }
             }
@@ -954,10 +980,17 @@
                 el.parentElement.title = dewPointLabel(dewF);
             }
 
-            const pressureField = obs.altimeter_set_1 || obs.pressure_set_1;
+            // Altimeter if the station reports one; otherwise convert a millibar field to inHg
+            const MB_TO_INHG = 33.8639;
+            let pressureField = null, toInHg = v => v;
+            if (obs.altimeter_set_1) pressureField = obs.altimeter_set_1;
+            else if (obs.altimeter_set_1d) pressureField = obs.altimeter_set_1d;
+            else if (obs.sea_level_pressure_set_1d) { pressureField = obs.sea_level_pressure_set_1d; toInHg = v => v / MB_TO_INHG; }
+            else if (obs.sea_level_pressure_set_1) { pressureField = obs.sea_level_pressure_set_1; toInHg = v => v / MB_TO_INHG; }
+            else if (obs.pressure_set_1) { pressureField = obs.pressure_set_1; toInHg = v => v / MB_TO_INHG; }
             if (pressureField && obs.date_time) {
                 const validIndices = pressureField.map((v, i) => v !== null ? i : -1).filter(i => i >= 0);
-                const p = validIndices.map(i => pressureField[i]);
+                const p = validIndices.map(i => toInHg(pressureField[i]));
                 const times = validIndices.map(i => obs.date_time[i]);
                 
                 if (p.length) {
@@ -975,7 +1008,7 @@
                     if (Math.abs(new Date(times[i3]).getTime() - target) < 90 * 60 * 1000) {
                         const diff3 = p[p.length - 1] - p[i3];
                         const el = document.getElementById('pressure-trend');
-                        const mag = Math.abs(diff3);
+                        const mag = Math.round(Math.abs(diff3) * 100) / 100;  // 0.03 is stored as 0.0299999 or 0.0300001
                         if (mag < 0.03) {
                             el.textContent = '→ steady';
                             el.className = 'pressure-trend trend-stable';
@@ -1041,7 +1074,7 @@
         async function fetchNWSForecast() {
             if (!nwsGridInfo) {
                 try {
-                    const r = await fetch(`https://api.weather.gov/points/${CONFIG.STATION_LAT},${CONFIG.STATION_LON}`, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
+                    const r = await tfetch(`https://api.weather.gov/points/${CONFIG.STATION_LAT},${CONFIG.STATION_LON}`, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
                     const d = await r.json();
                     nwsGridInfo = {
                         forecastUrl: d.properties.forecast,
@@ -1052,20 +1085,21 @@
 
             // Fetch regular forecast for today's high/low
             try {
-                const r = await fetch(nwsGridInfo.forecastUrl, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
+                const r = await tfetch(nwsGridInfo.forecastUrl, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
                 const d = await r.json();
                 if (d.properties?.periods) updateForecastDisplay(d.properties.periods);
             } catch (e) { console.error('NWS forecast error:', e); }
 
             // Fetch hourly forecast for the graph
             try {
-                const r = await fetch(nwsGridInfo.forecastHourlyUrl, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
+                const r = await tfetch(nwsGridInfo.forecastHourlyUrl, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
                 const d = await r.json();
                 if (d.properties?.periods) updateForecastChart(d.properties.periods);
             } catch (e) { console.error('NWS hourly forecast error:', e); }
         }
 
         function updateForecastDisplay(periods) {
+            periods = periods.filter(p => new Date(p.endTime) > Date.now());  // skip periods already over
             // the phrase describes the CURRENT period (periods[0] is always now);
             // high/low still come from the first day/night periods
             const forecast = periods.length ? periods[0].shortForecast : '';
@@ -1075,6 +1109,10 @@
                 if (!p.isDaytime && low === null) low = p.temperature;
                 if (high !== null && low !== null) break;
             }
+            // after the day's high has passed, the card shows tomorrow's
+            const firstDay = periods.find(p => p.isDaytime);
+            const isTomorrow = !!firstDay && new Date(firstDay.startTime).toDateString() !== new Date().toDateString();
+            document.getElementById('forecast-title').textContent = isTomorrow ? "Tomorrow's Forecast" : "Today's Forecast";
             if (high !== null) document.getElementById('forecast-high').textContent = high;
             if (low !== null) document.getElementById('forecast-low').textContent = low;
             currentShortForecast = forecast;
@@ -1105,6 +1143,7 @@
         }
 
         function updateForecastChart(periods) {
+            periods = periods.filter(p => new Date(p.endTime) > Date.now());  // skip hours already over
             // Get next 12 hours
             const next12 = periods.slice(0, 12);
             
@@ -1186,6 +1225,9 @@
             const modal = document.getElementById('page-modal');
             modal.classList.toggle('mesowest', url.startsWith(MW));
             modal.classList.add('open');
+            // guard entry: Back walks the framed site's history and, when that runs out,
+            // lands here and closes the frame instead of leaving the dashboard
+            if (!(history.state && history.state.kioskEmbed)) history.pushState({ kioskEmbed: true }, '');
             buildFrame();
             embedDeadline = Date.now() + EMBED_LEASE_MS;
             clearInterval(embedTimer);
@@ -1233,14 +1275,15 @@
             // snow forecast opens inside the kiosk frame like the other outside pages
             document.getElementById('snow-btn').addEventListener('click', () => openEmbed('Snowcast', 'https://snowcast.win/'));
             // back within the framed site when it has somewhere to go; otherwise close
-            document.getElementById('page-back').addEventListener('click', () => {
-                if (frameLoads > 1) { frameLoads--; history.back(); }
-                else closeEmbed();
+            document.getElementById('page-back').addEventListener('click', () => history.back());
+            window.addEventListener('popstate', () => {
+                if (document.getElementById('page-modal').classList.contains('open') && !(history.state && history.state.kioskEmbed)) closeEmbed();
             });
             // the temp number opens the station page (Synoptic viewer) in the embed
             const tempLink = document.getElementById('temp-link');
             tempLink.addEventListener('click', (e) => {
                 e.preventDefault();
+                if (tempLink.getAttribute('href') === '#') return;  // station not loaded yet
                 openEmbed('Station · ' + CONFIG.MESOWEST_STATION, tempLink.href);
             });
         }
@@ -1300,8 +1343,9 @@
 
         async function fetchAlerts() {
             try {
-                const r = await fetch(`https://api.weather.gov/alerts/active?point=${CONFIG.STATION_LAT},${CONFIG.STATION_LON}`, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
+                const r = await tfetch(`https://api.weather.gov/alerts/active?point=${CONFIG.STATION_LAT},${CONFIG.STATION_LON}`, { headers: { 'User-Agent': 'WeatherStation/1.0' } });
                 const d = await r.json();
+                if (!r.ok || !Array.isArray(d.features)) return;  // a failed request keeps the last known alert
                 // Only surface alerts already in effect, or starting later today - NWS "active"
                 // also returns watches that don't begin for days
                 const nowD = new Date();
@@ -1329,18 +1373,20 @@
                 // `expires` is when the message needs refreshing, not when the event ends - prefer `ends`
                 const fmt = d => d.toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
                 const onset = p.onset ? new Date(p.onset) : null;
-                const end = p.ends ? new Date(p.ends) : (p.expires ? new Date(p.expires) : null);
+                const end = p.ends ? new Date(p.ends) : null;  // no end time means until further notice
                 let text = '⚠ ' + p.event;
                 if (onset && onset.getTime() > now) {
                     text += ' · ' + fmt(onset) + (end ? ' – ' + fmt(end) : '');   // hasn't started yet
                 } else if (end) {
                     text += ' until ' + fmt(end);
+                } else {
+                    text += ' until further notice';
                 }
                 if (feats.length > 1) text += `  (+${feats.length - 1} more)`;
 
                 const when = onset && onset.getTime() > now
-                    ? `${fmt(onset)} – ${end ? fmt(end) : 'unknown'}`
-                    : (end ? `In effect until ${fmt(end)}` : 'In effect now');
+                    ? `${fmt(onset)} – ${end ? fmt(end) : 'further notice'}`
+                    : (end ? `In effect until ${fmt(end)}` : 'In effect until further notice');
                 activeAlert = { text, cls, detail: { event: p.event, when, area: p.areaDesc, description: p.description, instruction: p.instruction } };
                 renderBottomBar();
             } catch (e) { console.error('NWS alerts error:', e); }  // keep last known state
@@ -1348,7 +1394,7 @@
 
         async function fetchAQI() {
             try {
-                const r = await fetch(`${DATA_PROXY}/purpleair`);
+                const r = await tfetch(`${DATA_PROXY}/purpleair`);
                 const d = await r.json();
                 if (d.sensor && d.sensor.stats) {
                     const pm25 = d.sensor.stats['pm2.5_10minute'];
@@ -1359,7 +1405,11 @@
         }
 
         function pm25ToAQI(pm) {
-            const bp = [[0,12,0,50],[12.1,35.4,51,100],[35.5,55.4,101,150],[55.5,150.4,151,200],[150.5,250.4,201,300],[250.5,350.4,301,400],[350.5,500.4,401,500]];
+            // EPA breakpoints as revised in May 2024. Readings are truncated to 0.1 first,
+            // as EPA specifies, so no value falls between two ranges.
+            if (typeof pm !== 'number' || !isFinite(pm) || pm < 0) return null;
+            pm = Math.floor(pm * 10) / 10;
+            const bp = [[0,9.0,0,50],[9.1,35.4,51,100],[35.5,55.4,101,150],[55.5,125.4,151,200],[125.5,225.4,201,300],[225.5,325.4,301,500]];
             for (const [pl,ph,al,ah] of bp) if (pm >= pl && pm <= ph) return Math.round((ah-al)/(ph-pl)*(pm-pl)+al);
             return 500;
         }
@@ -1555,7 +1605,7 @@
                     radarTimes.push(new Date(Date.now() - m * 60000));
                 }
             } else {
-                const r = await fetch('https://api.rainviewer.com/public/weather-maps.json');
+                const r = await tfetch('https://api.rainviewer.com/public/weather-maps.json');
                 const d = await r.json();
                 ((d.radar && d.radar.past) || []).slice(-7).forEach(f => {
                     radarLayers.push(L.tileLayer(`${d.host}${f.path}/512/{z}/{x}/{y}/${s.scheme}/1_1.png`,
@@ -1658,10 +1708,11 @@
             updateMoonPhase();
             setInterval(updateSunDisplay, 60 * 1000);
             setInterval(updateMoonPhase, 60 * 60 * 1000);
-            await fetchMesoWestData();
-            await fetchNWSForecast();
-            await fetchAlerts();
-            await fetchAQI();
+            setInterval(paintUpdateTime, 60 * 1000);  // turns red if the station goes quiet
+            fetchMesoWestData();
+            fetchNWSForecast();
+            fetchAlerts();
+            fetchAQI();
             setInterval(fetchMesoWestData, CONFIG.UPDATE_INTERVAL_WEATHER);
             setInterval(fetchNWSForecast, CONFIG.UPDATE_INTERVAL_FORECAST);
             setInterval(fetchAlerts, CONFIG.UPDATE_INTERVAL_FORECAST);
@@ -1670,10 +1721,10 @@
             // Refresh data when page becomes visible again (Safari suspends timers)
             document.addEventListener('visibilitychange', async () => {
                 if (document.visibilityState === 'visible') {
-                    await fetchMesoWestData();
-                    await fetchNWSForecast();
-                    await fetchAlerts();
-                    await fetchAQI();
+                    fetchMesoWestData();
+                    fetchNWSForecast();
+                    fetchAlerts();
+                    fetchAQI();
                 }
             });
         }
