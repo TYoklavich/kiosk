@@ -206,7 +206,8 @@
         .alert-sheet-link { display: inline-block; margin-top: 1rem; font-size: 0.95rem; color: #74ebd5; }
 
         /* Radar button + fullscreen radar overlay */
-        .radar-btn { position: absolute; left: 0.9rem; background: rgba(116, 235, 213, 0.12); color: #74ebd5; border: 1px solid rgba(116, 235, 213, 0.45);
+        .bar-left { position: absolute; left: 0.9rem; display: flex; gap: 0.5rem; }
+        .radar-btn { text-decoration: none; background: rgba(116, 235, 213, 0.12); color: #74ebd5; border: 1px solid rgba(116, 235, 213, 0.45);
             border-radius: 0.5rem; padding: 0.25rem 0.7rem; font-size: 0.85rem; font-weight: 600; letter-spacing: 1px; font-family: inherit; cursor: pointer; }
         .radar-btn:active { background: rgba(116, 235, 213, 0.28); }
         /* fixed overlays sit above the body's safe-area padding, so they clear the status bar themselves */
@@ -303,7 +304,7 @@
             .extra-data > .extra-item { grid-row: auto; }
             .extra-data > .sun-item, .extra-data > .hilo { grid-column: 1 / -1; }
             .bottom-bar { flex-direction: column; gap: 0.35rem; }
-            .radar-btn, .update-footer { position: static; }
+            .bar-left, .update-footer { position: static; }
             .bar-center { max-width: 100%; }
             /* radar controls wrap instead of overlapping in the narrow header */
             .radar-head { flex-wrap: wrap; }
@@ -415,7 +416,10 @@
         </div>
         
         <div class="card bottom-bar" id="bottom-bar">
-            <button class="radar-btn" id="radar-btn">RADAR</button>
+            <div class="bar-left">
+                <button class="radar-btn" id="radar-btn">RADAR</button>
+                <button class="radar-btn" id="snow-btn">SNOW</button>
+            </div>
             <div class="bar-center">
                 <a class="short-forecast" id="short-forecast" href="#" target="_blank" rel="noopener">Loading forecast...</a>
                 <button class="alert-info" id="alert-info" hidden title="Read the full advisory">i</button>
@@ -1226,6 +1230,8 @@
                 strip.appendChild(b);
             });
             document.getElementById('page-close').addEventListener('click', closeEmbed);
+            // snow forecast opens inside the kiosk frame like the other outside pages
+            document.getElementById('snow-btn').addEventListener('click', () => openEmbed('Snowcast', 'https://snowcast.win/'));
             // back within the framed site when it has somewhere to go; otherwise close
             document.getElementById('page-back').addEventListener('click', () => {
                 if (frameLoads > 1) { frameLoads--; history.back(); }
